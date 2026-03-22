@@ -15,6 +15,8 @@ export default function ShareModal({ score, emojiGrid, onClose }: Props) {
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
+    }).catch(() => {
+      // Clipboard API unavailable — silently ignore, user can manually copy
     })
   }
 

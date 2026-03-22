@@ -1,25 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { getDailyKey, getDailyResult } from '../game/daily'
 import type { DailyResult } from '../game/daily'
+import { GAME_MODE } from '../game/modes'
+import type { GameMode } from '../game/modes'
 
-export const GAME_MODE = {
-  CLASSIC: 'classic',
-  DAILY: 'daily',
-} as const
-export type GameMode = typeof GAME_MODE[keyof typeof GAME_MODE]
+export type { GameMode }
 
 interface Props {
   onSelect: (mode: GameMode, alreadyPlayed: boolean, result: DailyResult | null) => void
 }
 
 export default function ModeSelector({ onSelect }: Props) {
-  const [alreadyPlayed, setAlreadyPlayed] = useState(false)
-
-  useEffect(() => {
-    const key = getDailyKey()
-    const saved = getDailyResult(key)
-    if (saved) setAlreadyPlayed(true)
-  }, [])
+  const [alreadyPlayed] = useState(() => !!getDailyResult(getDailyKey()))
 
   function handleClassic() {
     onSelect(GAME_MODE.CLASSIC, false, null)

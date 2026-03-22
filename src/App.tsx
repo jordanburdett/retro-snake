@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { SnakeEngine } from './game/SnakeEngine'
 import { DIRECTION } from './game/types'
 import type { Direction } from './game/types'
@@ -18,8 +18,8 @@ import {
 } from './game/daily'
 import type { DailyResult } from './game/daily'
 import ModeSelector from './components/ModeSelector'
-import type { GameMode } from './components/ModeSelector'
-import { GAME_MODE } from './components/ModeSelector'
+import { GAME_MODE } from './game/modes'
+import type { GameMode } from './game/modes'
 import ShareModal from './components/ShareModal'
 
 // ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ export default function App() {
   const rafRef = useRef<number>(0)
   const prevTimeRef = useRef<number>(0)
   const cellSizeRef = useRef<number>(20)
-  const gameModeRef = useRef<GameMode>(GAME_MODE.CLASSIC)
+  const [gameMode, setGameMode] = useState<GameMode>(GAME_MODE.CLASSIC)
 
   const [screen, setScreen] = useState<Screen>(SCREEN.MODE_SELECT)
   const [score, setScore] = useState(0)
@@ -217,7 +217,7 @@ export default function App() {
   }
 
   function handleGameOver(engine: SnakeEngine) {
-    const mode = gameModeRef.current
+    const mode = gameMode
 
     if (mode === GAME_MODE.CLASSIC) {
       setPersonalBest(engine.score)
@@ -243,7 +243,7 @@ export default function App() {
   // ---------------------------------------------------------------------------
 
   function handleModeSelect(mode: GameMode, alreadyPlayed: boolean, result: DailyResult | null) {
-    gameModeRef.current = mode
+    setGameMode(mode)
 
     if (alreadyPlayed && result) {
       // Already played daily — show share modal immediately
@@ -334,7 +334,7 @@ export default function App() {
   // Classic mode restart
   // ---------------------------------------------------------------------------
 
-  function handleRestart() {
+  const handleRestart = useCallback(() => {
     const canvas = canvasRef.current
     const engine = engineRef.current
     if (!canvas || !engine) return
@@ -354,7 +354,8 @@ export default function App() {
 
     const ctx = canvas.getContext('2d')!
     startGameLoop(engine, ctx)
-  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Any key restarts from game-over screen (classic only)
   useEffect(() => {
@@ -364,7 +365,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handleRestartKey)
     return () => window.removeEventListener('keydown', handleRestartKey)
-  })
+  }, [screen, handleRestart])
 
   // ---------------------------------------------------------------------------
   // Share modal close — go back to mode selector
@@ -393,7 +394,7 @@ export default function App() {
       )}
 
       {/* HUD — only while playing classic mode */}
-      {screen === SCREEN.PLAYING && gameModeRef.current === GAME_MODE.CLASSIC && (
+      {screen === SCREEN.PLAYING && gameMode === GAME_MODE.CLASSIC && (
         <>
           <div
             style={{
@@ -431,7 +432,7 @@ export default function App() {
       )}
 
       {/* HUD — daily mode shows score only */}
-      {screen === SCREEN.PLAYING && gameModeRef.current === GAME_MODE.DAILY && (
+      {screen === SCREEN.PLAYING && gameMode === GAME_MODE.DAILY && (
         <div
           style={{
             position: 'absolute',
