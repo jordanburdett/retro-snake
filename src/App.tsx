@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SnakeEngine } from './game/SnakeEngine'
 import { DIRECTION } from './game/types'
-import type { Direction } from './game/types'
+import type { Direction, BiomeId } from './game/types'
 import {
   COLS_DESKTOP,
   ROWS_DESKTOP,
@@ -21,6 +21,7 @@ import ModeSelector from './components/ModeSelector'
 import { GAME_MODE } from './game/modes'
 import type { GameMode } from './game/modes'
 import ShareModal from './components/ShareModal'
+import DPad from './components/DPad'
 
 // ---------------------------------------------------------------------------
 // Screen type — no enum keyword
@@ -57,6 +58,31 @@ function setPersonalBest(score: number): void {
 }
 
 // ---------------------------------------------------------------------------
+// lerpColor — parse two #RRGGBB colors, lerp each channel, return rgb()
+// ---------------------------------------------------------------------------
+function lerpColor(a: string, b: string, t: number): string {
+  const ra = parseInt(a.slice(1, 3), 16)
+  const ga = parseInt(a.slice(3, 5), 16)
+  const ba = parseInt(a.slice(5, 7), 16)
+  const rb = parseInt(b.slice(1, 3), 16)
+  const gb = parseInt(b.slice(3, 5), 16)
+  const bb = parseInt(b.slice(5, 7), 16)
+  const r = Math.round(ra + (rb - ra) * t)
+  const g = Math.round(ga + (gb - ga) * t)
+  const bl = Math.round(ba + (bb - ba) * t)
+  return `rgb(${r},${g},${bl})`
+}
+
+// ---------------------------------------------------------------------------
+// Biome fade state (tracked in a ref — mutated per frame)
+// ---------------------------------------------------------------------------
+interface BiomeFade {
+  prevBiome: BiomeId
+  nextBiome: BiomeId
+  progress: number // 0 → 1
+}
+
+// ---------------------------------------------------------------------------
 // Canvas renderer
 // ---------------------------------------------------------------------------
 
@@ -64,18 +90,48 @@ function drawFrame(
   ctx: CanvasRenderingContext2D,
   engine: SnakeEngine,
   cellSize: number,
+  fade: BiomeFade,
+  dt: number,
 ): void {
   const { cols, rows, biome, snake, food, particles } = engine
-  const palette = BIOME_COLORS[biome]
   const W = cols * cellSize
   const H = rows * cellSize
 
-  // Background
-  ctx.fillStyle = palette.bg
+  // Advance biome fade
+  if (fade.nextBiome !== fade.prevBiome && fade.progress < 1) {
+    fade.progress = Math.min(1, fade.progress + dt / 300)
+  }
+
+  // Detect biome change — reset fade when engine biome diverges from nextBiome
+  if (biome !== fade.nextBiome) {
+    fade.prevBiome = fade.nextBiome
+    fade.nextBiome = biome
+    fade.progress = 0
+  }
+
+  // Background color — lerp during transition
+  const prevBg = BIOME_COLORS[fade.prevBiome].bg
+  const nextBg = BIOME_COLORS[fade.nextBiome].bg
+  const bgColor =
+    fade.progress >= 1
+      ? nextBg
+      : lerpColor(prevBg, nextBg, fade.progress)
+
+  ctx.fillStyle = bgColor
   ctx.fillRect(0, 0, W, H)
 
-  // Background texture
-  drawTexture(ctx, biome, cols, rows, cellSize)
+  // Background texture — cross-fade between biomes
+  if (fade.progress < 1 && fade.prevBiome !== fade.nextBiome) {
+    ctx.globalAlpha = 1 - fade.progress
+    drawTexture(ctx, fade.prevBiome, cols, rows, cellSize)
+    ctx.globalAlpha = fade.progress
+    drawTexture(ctx, fade.nextBiome, cols, rows, cellSize)
+    ctx.globalAlpha = 1
+  } else {
+    drawTexture(ctx, fade.nextBiome, cols, rows, cellSize)
+  }
+
+  const palette = BIOME_COLORS[biome]
 
   // Food
   const fx = (food.x + 0.5) * cellSize
@@ -180,6 +236,11 @@ export default function App() {
   const rafRef = useRef<number>(0)
   const prevTimeRef = useRef<number>(0)
   const cellSizeRef = useRef<number>(20)
+  const biomeFadeRef = useRef<BiomeFade>({
+    prevBiome: 'desert',
+    nextBiome: 'desert',
+    progress: 1,
+  })
   const [gameMode, setGameMode] = useState<GameMode>(GAME_MODE.CLASSIC)
 
   const [screen, setScreen] = useState<Screen>(SCREEN.MODE_SELECT)
@@ -189,19 +250,55 @@ export default function App() {
   const [shareData, setShareData] = useState<{ score: number; emojiGrid: string[] } | null>(null)
 
   // ---------------------------------------------------------------------------
+  // Responsive resize — debounced 150ms
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    function handleResize() {
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(() => {
+        const canvas = canvasRef.current
+        const engine = engineRef.current
+        if (!canvas || !engine) return
+
+        const { cols, rows } = getGridDims()
+        const cellSize = getCellSize(cols, rows)
+        cellSizeRef.current = cellSize
+        canvas.width = cols * cellSize
+        canvas.height = rows * cellSize
+        engine.updateDimensions(cols, rows)
+      }, 150)
+    }
+
+    window.addEventListener('resize', handleResize)
+    return () => {
+      window.removeEventListener('resize', handleResize)
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [])
+
+  // ---------------------------------------------------------------------------
   // Game loop factory — extracted so we can restart without remounting
   // ---------------------------------------------------------------------------
 
   function startGameLoop(engine: SnakeEngine, ctx: CanvasRenderingContext2D) {
     cancelAnimationFrame(rafRef.current)
     prevTimeRef.current = 0
+    // Reset biome fade to current biome at start
+    biomeFadeRef.current = {
+      prevBiome: engine.biome,
+      nextBiome: engine.biome,
+      progress: 1,
+    }
 
     function loop(now: number) {
       const dt = prevTimeRef.current === 0 ? 16 : now - prevTimeRef.current
       prevTimeRef.current = now
 
       engine.tick(now, dt, cellSizeRef.current)
-      drawFrame(ctx, engine, cellSizeRef.current)
+      drawFrame(ctx, engine, cellSizeRef.current, biomeFadeRef.current, dt)
 
       setScore(engine.score)
 
@@ -377,6 +474,16 @@ export default function App() {
   }
 
   // ---------------------------------------------------------------------------
+  // DPad direction handler
+  // ---------------------------------------------------------------------------
+
+  function handleDPadDirection(dir: Direction) {
+    const engine = engineRef.current
+    if (!engine) return
+    engine.changeDirection(dir)
+  }
+
+  // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
 
@@ -513,6 +620,11 @@ export default function App() {
           emojiGrid={shareData.emojiGrid}
           onClose={handleShareClose}
         />
+      )}
+
+      {/* D-pad — rendered only on touch devices (conditional, not CSS hide) */}
+      {screen === SCREEN.PLAYING && (
+        <DPad onDirection={handleDPadDirection} />
       )}
     </div>
   )
