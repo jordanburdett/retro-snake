@@ -56,6 +56,8 @@ export class SnakeEngine {
   /** Particles store pixel coords; spawn passes cellSize to convert */
   particles: Particle[] = []
   biome: BiomeId = BIOME_ID.DESERT
+  /** Ordered list of biomes in which each food was eaten — used by daily challenge emoji grid */
+  eatBiomes: BiomeId[] = []
 
   // Internal
   private lastTick: number = 0
@@ -89,6 +91,7 @@ export class SnakeEngine {
     this.score = 0
     this.particles = []
     this.biome = BIOME_ID.DESERT
+    this.eatBiomes = []
     this.lastTick = 0
     this.spawnFood()
   }
@@ -152,6 +155,7 @@ export class SnakeEngine {
       this.foodEaten += 1
       this.score = this.foodEaten
       this.biome = getBiome(this.foodEaten)
+      this.eatBiomes.push(this.biome)
       this.spawnParticles(
         this.food.x,
         this.food.y,
