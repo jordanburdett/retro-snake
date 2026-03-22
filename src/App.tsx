@@ -291,6 +291,9 @@ export default function App() {
         if (offscreenCanvasRef.current !== null) {
           offscreenCanvasRef.current = new OffscreenCanvas(canvas.width, canvas.height)
           offscreenCtxRef.current = offscreenCanvasRef.current.getContext('2d')
+          // Reset coverage tracking to match the blank visual trail
+          visitedCellsRef.current = new Set()
+          setCoveragePct('0.0')
         }
       }, 150)
     }
@@ -772,7 +775,9 @@ export default function App() {
                     const anchor = document.createElement('a')
                     anchor.href = url
                     anchor.download = `retro-snake-map-${new Date().toISOString().slice(0, 10)}.png`
+                    document.body.appendChild(anchor)
                     anchor.click()
+                    document.body.removeChild(anchor)
                     URL.revokeObjectURL(url)
                   })
                 }}
