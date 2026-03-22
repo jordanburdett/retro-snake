@@ -1,121 +1,400 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import './App.css'
+import { useEffect, useRef, useState } from 'react'
+import { SnakeEngine } from './game/SnakeEngine'
+import { DIRECTION } from './game/types'
+import type { Direction } from './game/types'
+import {
+  COLS_DESKTOP,
+  ROWS_DESKTOP,
+  COLS_MOBILE,
+  ROWS_MOBILE,
+  BIOME_COLORS,
+} from './game/constants'
 
-function App() {
-  const [count, setCount] = useState(0)
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function getGridDims(): { cols: number; rows: number } {
+  return window.innerWidth >= 600
+    ? { cols: COLS_DESKTOP, rows: ROWS_DESKTOP }
+    : { cols: COLS_MOBILE, rows: ROWS_MOBILE }
 }
 
-export default App
+function getCellSize(cols: number, rows: number): number {
+  return Math.floor(Math.min(window.innerWidth / cols, window.innerHeight / rows))
+}
+
+function getPersonalBest(): number {
+  return parseInt(localStorage.getItem('retro-snake-best') ?? '0', 10)
+}
+
+function setPersonalBest(score: number): void {
+  const best = getPersonalBest()
+  if (score > best) localStorage.setItem('retro-snake-best', String(score))
+}
+
+// ---------------------------------------------------------------------------
+// Canvas renderer
+// ---------------------------------------------------------------------------
+
+function drawFrame(
+  ctx: CanvasRenderingContext2D,
+  engine: SnakeEngine,
+  cellSize: number,
+): void {
+  const { cols, rows, biome, snake, food, particles } = engine
+  const palette = BIOME_COLORS[biome]
+  const W = cols * cellSize
+  const H = rows * cellSize
+
+  // Background
+  ctx.fillStyle = palette.bg
+  ctx.fillRect(0, 0, W, H)
+
+  // Background texture
+  drawTexture(ctx, biome, cols, rows, cellSize)
+
+  // Food
+  const fx = (food.x + 0.5) * cellSize
+  const fy = (food.y + 0.5) * cellSize
+  const fr = cellSize * 0.4
+  ctx.fillStyle = palette.food
+  ctx.beginPath()
+  ctx.arc(fx, fy, fr, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Snake
+  ctx.fillStyle = palette.snake
+  for (const seg of snake) {
+    const padding = 1
+    ctx.fillRect(
+      seg.x * cellSize + padding,
+      seg.y * cellSize + padding,
+      cellSize - padding * 2,
+      cellSize - padding * 2,
+    )
+  }
+
+  // Snake head — slightly brighter / outlined
+  if (snake.length > 0) {
+    const h = snake[0]
+    ctx.fillStyle = palette.snake
+    ctx.fillRect(h.x * cellSize + 1, h.y * cellSize + 1, cellSize - 2, cellSize - 2)
+  }
+
+  // Particles
+  for (const p of particles) {
+    ctx.globalAlpha = p.alpha
+    ctx.fillStyle = p.color
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.globalAlpha = 1
+}
+
+function drawTexture(
+  ctx: CanvasRenderingContext2D,
+  biome: string,
+  cols: number,
+  rows: number,
+  cellSize: number,
+): void {
+  const H = rows * cellSize
+
+  if (biome === 'desert') {
+    // Dot grid every 4 cells
+    ctx.fillStyle = 'rgba(0,0,0,0.08)'
+    for (let gx = 0; gx < cols; gx += 4) {
+      for (let gy = 0; gy < rows; gy += 4) {
+        ctx.beginPath()
+        ctx.arc(
+          (gx + 0.5) * cellSize,
+          (gy + 0.5) * cellSize,
+          1,
+          0,
+          Math.PI * 2,
+        )
+        ctx.fill()
+      }
+    }
+  } else if (biome === 'jungle') {
+    // Vertical lines every 4 cells
+    ctx.strokeStyle = 'rgba(0,0,0,0.1)'
+    ctx.lineWidth = 1
+    for (let gx = 0; gx < cols; gx += 4) {
+      const px = gx * cellSize
+      ctx.beginPath()
+      ctx.moveTo(px, 0)
+      ctx.lineTo(px, H)
+      ctx.stroke()
+    }
+  } else {
+    // Ocean: diagonal wave every 6 cells
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)'
+    ctx.lineWidth = 1
+    for (let gx = 0; gx < cols; gx += 6) {
+      for (let gy = 0; gy < rows; gy += 6) {
+        const px = gx * cellSize
+        const py = gy * cellSize
+        const len = cellSize * 2
+        ctx.beginPath()
+        ctx.moveTo(px, py)
+        ctx.lineTo(px + len, py + len)
+        ctx.stroke()
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// App component
+// ---------------------------------------------------------------------------
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const engineRef = useRef<SnakeEngine | null>(null)
+  const rafRef = useRef<number>(0)
+  const prevTimeRef = useRef<number>(0)
+  const cellSizeRef = useRef<number>(20)
+
+  const [score, setScore] = useState(0)
+  const [personalBest, setPersonalBestState] = useState(getPersonalBest)
+  const [isOver, setIsOver] = useState(false)
+  const [finalScore, setFinalScore] = useState(0)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    // Initial setup
+    const { cols, rows } = getGridDims()
+    const cellSize = getCellSize(cols, rows)
+    cellSizeRef.current = cellSize
+    canvas.width = cols * cellSize
+    canvas.height = rows * cellSize
+
+    const engine = new SnakeEngine(cols, rows)
+    engineRef.current = engine
+
+    const ctx = canvas.getContext('2d')!
+
+    function loop(now: number) {
+      const dt = prevTimeRef.current === 0 ? 16 : now - prevTimeRef.current
+      prevTimeRef.current = now
+
+      engine.tick(now, dt, cellSizeRef.current)
+      drawFrame(ctx, engine, cellSizeRef.current)
+
+      setScore(engine.score)
+
+      if (engine.isOver) {
+        // Save personal best
+        setPersonalBest(engine.score)
+        setPersonalBestState(getPersonalBest())
+        setFinalScore(engine.score)
+        setIsOver(true)
+        return // stop loop
+      }
+
+      rafRef.current = requestAnimationFrame(loop)
+    }
+
+    rafRef.current = requestAnimationFrame(loop)
+
+    // Keyboard input
+    function handleKey(e: KeyboardEvent) {
+      const map: Record<string, Direction> = {
+        ArrowUp: DIRECTION.UP, w: DIRECTION.UP, W: DIRECTION.UP,
+        ArrowDown: DIRECTION.DOWN, s: DIRECTION.DOWN, S: DIRECTION.DOWN,
+        ArrowLeft: DIRECTION.LEFT, a: DIRECTION.LEFT, A: DIRECTION.LEFT,
+        ArrowRight: DIRECTION.RIGHT, d: DIRECTION.RIGHT, D: DIRECTION.RIGHT,
+      }
+      const dir = map[e.key]
+      if (dir) {
+        e.preventDefault()
+        engine.changeDirection(dir)
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+
+    // Swipe input
+    let touchStartX = 0
+    let touchStartY = 0
+    function handleTouchStart(e: TouchEvent) {
+      touchStartX = e.touches[0].clientX
+      touchStartY = e.touches[0].clientY
+    }
+    function handleTouchEnd(e: TouchEvent) {
+      const dx = e.changedTouches[0].clientX - touchStartX
+      const dy = e.changedTouches[0].clientY - touchStartY
+      if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return
+      if (Math.abs(dx) > Math.abs(dy)) {
+        engine.changeDirection(dx > 0 ? DIRECTION.RIGHT : DIRECTION.LEFT)
+      } else {
+        engine.changeDirection(dy > 0 ? DIRECTION.DOWN : DIRECTION.UP)
+      }
+    }
+    canvas.addEventListener('touchstart', handleTouchStart, { passive: true })
+    canvas.addEventListener('touchend', handleTouchEnd, { passive: true })
+
+    return () => {
+      cancelAnimationFrame(rafRef.current)
+      window.removeEventListener('keydown', handleKey)
+      canvas.removeEventListener('touchstart', handleTouchStart)
+      canvas.removeEventListener('touchend', handleTouchEnd)
+    }
+  }, [])
+
+  function handleRestart() {
+    const canvas = canvasRef.current
+    const engine = engineRef.current
+    if (!canvas || !engine) return
+
+    // Re-init canvas size
+    const { cols, rows } = getGridDims()
+    const cellSize = getCellSize(cols, rows)
+    cellSizeRef.current = cellSize
+    canvas.width = cols * cellSize
+    canvas.height = rows * cellSize
+    engine.updateDimensions(cols, rows)
+    engine.reset()
+
+    setIsOver(false)
+    setScore(0)
+    prevTimeRef.current = 0
+
+    const ctx = canvas.getContext('2d')!
+    function loop(now: number) {
+      const dt = prevTimeRef.current === 0 ? 16 : now - prevTimeRef.current
+      prevTimeRef.current = now
+
+      engine!.tick(now, dt, cellSizeRef.current)
+      drawFrame(ctx, engine!, cellSizeRef.current)
+
+      setScore(engine!.score)
+
+      if (engine!.isOver) {
+        setPersonalBest(engine!.score)
+        setPersonalBestState(getPersonalBest())
+        setFinalScore(engine!.score)
+        setIsOver(true)
+        return
+      }
+
+      rafRef.current = requestAnimationFrame(loop)
+    }
+
+    cancelAnimationFrame(rafRef.current)
+    rafRef.current = requestAnimationFrame(loop)
+  }
+
+  // Any key / tap restarts when game over
+  useEffect(() => {
+    if (!isOver) return
+    function handleRestartKey() {
+      handleRestart()
+    }
+    window.addEventListener('keydown', handleRestartKey)
+    return () => window.removeEventListener('keydown', handleRestartKey)
+  })
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        display: 'inline-block',
+        lineHeight: 0,
+      }}
+    >
+      {/* HUD */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 8,
+          left: 8,
+          color: '#fff',
+          fontFamily: 'monospace',
+          fontSize: 18,
+          fontWeight: 'bold',
+          textShadow: '1px 1px 2px #000',
+          zIndex: 10,
+          pointerEvents: 'none',
+        }}
+      >
+        {score}
+      </div>
+      <div
+        style={{
+          position: 'absolute',
+          top: 8,
+          right: 8,
+          color: '#fff',
+          fontFamily: 'monospace',
+          fontSize: 18,
+          fontWeight: 'bold',
+          textShadow: '1px 1px 2px #000',
+          zIndex: 10,
+          pointerEvents: 'none',
+        }}
+      >
+        Best: {personalBest}
+      </div>
+
+      {/* Canvas */}
+      <canvas
+        ref={canvasRef}
+        aria-label="Retro Snake game board"
+        role="img"
+        style={{ display: 'block' }}
+      />
+
+      {/* Game Over overlay */}
+      {isOver && (
+        <div
+          role="dialog"
+          aria-label="Game Over"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(0,0,0,0.65)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 20,
+            color: '#fff',
+            fontFamily: 'monospace',
+          }}
+        >
+          <h2 style={{ margin: '0 0 12px', fontSize: 36, letterSpacing: 2 }}>
+            GAME OVER
+          </h2>
+          <p style={{ margin: '4px 0', fontSize: 20 }}>Score: {finalScore}</p>
+          <p style={{ margin: '4px 0 20px', fontSize: 16, opacity: 0.8 }}>
+            Best: {personalBest}
+          </p>
+          <button
+            onClick={handleRestart}
+            style={{
+              padding: '10px 28px',
+              fontSize: 18,
+              fontFamily: 'monospace',
+              background: '#fff',
+              color: '#000',
+              border: 'none',
+              borderRadius: 6,
+              cursor: 'pointer',
+              marginBottom: 12,
+            }}
+          >
+            RESTART
+          </button>
+          <p style={{ fontSize: 13, opacity: 0.6, margin: 0 }}>
+            PRESS ANY KEY / TAP TO RESTART
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
