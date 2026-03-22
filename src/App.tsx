@@ -92,6 +92,7 @@ function drawFrame(
   cellSize: number,
   fade: BiomeFade,
   dt: number,
+  offscreenCanvas?: OffscreenCanvas | null,
 ): void {
   const { cols, rows, biome, snake, food, particles } = engine
   const W = cols * cellSize
@@ -129,6 +130,14 @@ function drawFrame(
     ctx.globalAlpha = 1
   } else {
     drawTexture(ctx, fade.nextBiome, cols, rows, cellSize)
+  }
+
+  // Ink trail — composite offscreen canvas at low opacity (Cartographer mode)
+  if (offscreenCanvas) {
+    ctx.save()
+    ctx.globalAlpha = 0.25
+    ctx.drawImage(offscreenCanvas as unknown as CanvasImageSource, 0, 0)
+    ctx.restore()
   }
 
   const palette = BIOME_COLORS[biome]
@@ -244,6 +253,8 @@ export default function App() {
   const gameModeRef = useRef<GameMode>(GAME_MODE.CLASSIC)
   const cartographerTimerRef = useRef<number>(180000)
   const visitedCellsRef = useRef<Set<string>>(new Set())
+  const offscreenCanvasRef = useRef<OffscreenCanvas | null>(null)
+  const offscreenCtxRef = useRef<OffscreenCanvasRenderingContext2D | null>(null)
   const [gameMode, setGameMode] = useState<GameMode>(GAME_MODE.CLASSIC)
 
   const [screen, setScreen] = useState<Screen>(SCREEN.MODE_SELECT)
@@ -274,6 +285,12 @@ export default function App() {
         canvas.width = cols * cellSize
         canvas.height = rows * cellSize
         engine.updateDimensions(cols, rows)
+
+        // Recreate offscreen canvas at new dimensions if active
+        if (offscreenCanvasRef.current !== null) {
+          offscreenCanvasRef.current = new OffscreenCanvas(canvas.width, canvas.height)
+          offscreenCtxRef.current = offscreenCanvasRef.current.getContext('2d')
+        }
       }, 150)
     }
 
@@ -303,7 +320,25 @@ export default function App() {
       prevTimeRef.current = now
 
       engine.tick(now, dt, cellSizeRef.current)
-      drawFrame(ctx, engine, cellSizeRef.current, biomeFadeRef.current, dt)
+
+      if (gameModeRef.current === GAME_MODE.CARTOGRAPHER) {
+        // Paint head cell onto ink trail offscreen canvas
+        if (engine.snake.length > 0 && offscreenCtxRef.current) {
+          const head = engine.snake[0]
+          const cs = cellSizeRef.current
+          offscreenCtxRef.current.fillStyle = BIOME_COLORS[engine.biome].snake
+          offscreenCtxRef.current.fillRect(head.x * cs, head.y * cs, cs, cs)
+        }
+      }
+
+      drawFrame(
+        ctx,
+        engine,
+        cellSizeRef.current,
+        biomeFadeRef.current,
+        dt,
+        gameModeRef.current === GAME_MODE.CARTOGRAPHER ? offscreenCanvasRef.current : null,
+      )
 
       if (gameModeRef.current === GAME_MODE.CARTOGRAPHER) {
         // Track visited cells
@@ -399,6 +434,9 @@ export default function App() {
       visitedCellsRef.current = new Set()
       setCoveragePct('0.0')
       setCountdown('3:00')
+      // Create offscreen canvas for ink trail
+      offscreenCanvasRef.current = new OffscreenCanvas(canvas.width, canvas.height)
+      offscreenCtxRef.current = offscreenCanvasRef.current.getContext('2d')
     }
     engineRef.current = engine
 
