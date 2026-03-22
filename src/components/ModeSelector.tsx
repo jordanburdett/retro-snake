@@ -27,6 +27,10 @@ export default function ModeSelector({ onSelect }: Props) {
     }
   }
 
+  function handleCartographer() {
+    onSelect(GAME_MODE.CARTOGRAPHER, false, null)
+  }
+
   return (
     <div
       role="dialog"
@@ -117,6 +121,25 @@ export default function ModeSelector({ onSelect }: Props) {
               (view today's result)
             </span>
           )}
+        </button>
+
+        <button
+          onClick={handleCartographer}
+          style={{
+            padding: '14px 0',
+            fontSize: 'clamp(15px, 3vw, 18px)',
+            fontFamily: 'monospace',
+            fontWeight: 'bold',
+            background: '#0D3B5E',
+            color: '#26C6DA',
+            border: 'none',
+            borderRadius: 8,
+            cursor: 'pointer',
+            letterSpacing: 2,
+            textTransform: 'uppercase',
+          }}
+        >
+          Cartographer Mode
         </button>
       </div>
     </div>

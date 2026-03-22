@@ -241,6 +241,9 @@ export default function App() {
     nextBiome: 'desert',
     progress: 1,
   })
+  const gameModeRef = useRef<GameMode>(GAME_MODE.CLASSIC)
+  const cartographerTimerRef = useRef<number>(180000)
+  const visitedCellsRef = useRef<Set<string>>(new Set())
   const [gameMode, setGameMode] = useState<GameMode>(GAME_MODE.CLASSIC)
 
   const [screen, setScreen] = useState<Screen>(SCREEN.MODE_SELECT)
@@ -248,6 +251,8 @@ export default function App() {
   const [personalBest, setPersonalBestState] = useState(getPersonalBest)
   const [finalScore, setFinalScore] = useState(0)
   const [shareData, setShareData] = useState<{ score: number; emojiGrid: string[] } | null>(null)
+  const [coveragePct, setCoveragePct] = useState<string>('0.0')
+  const [countdown, setCountdown] = useState<string>('3:00')
 
   // ---------------------------------------------------------------------------
   // Responsive resize — debounced 150ms
@@ -300,7 +305,28 @@ export default function App() {
       engine.tick(now, dt, cellSizeRef.current)
       drawFrame(ctx, engine, cellSizeRef.current, biomeFadeRef.current, dt)
 
-      setScore(engine.score)
+      if (gameModeRef.current === GAME_MODE.CARTOGRAPHER) {
+        // Track visited cells
+        if (engine.snake.length > 0) {
+          visitedCellsRef.current.add(`${engine.snake[0].x},${engine.snake[0].y}`)
+        }
+        // Count down timer
+        cartographerTimerRef.current -= dt
+        if (cartographerTimerRef.current <= 0) {
+          cartographerTimerRef.current = 0
+          engine.isOver = true
+          engine.isRunning = false
+        }
+        // Update HUD state
+        const t = cartographerTimerRef.current
+        const totalCells = engine.cols * engine.rows
+        setCoveragePct((visitedCellsRef.current.size / totalCells * 100).toFixed(1))
+        setCountdown(
+          Math.floor(t / 60000) + ':' + String(Math.floor((t % 60000) / 1000)).padStart(2, '0'),
+        )
+      } else {
+        setScore(engine.score)
+      }
 
       if (engine.isOver) {
         handleGameOver(engine)
@@ -314,12 +340,15 @@ export default function App() {
   }
 
   function handleGameOver(engine: SnakeEngine) {
-    const mode = gameMode
+    const mode = gameModeRef.current
 
     if (mode === GAME_MODE.CLASSIC) {
       setPersonalBest(engine.score)
       setPersonalBestState(getPersonalBest())
       setFinalScore(engine.score)
+      setScreen(SCREEN.GAME_OVER)
+    } else if (mode === GAME_MODE.CARTOGRAPHER) {
+      setFinalScore(visitedCellsRef.current.size)
       setScreen(SCREEN.GAME_OVER)
     } else {
       // Daily challenge — build emoji grid, save result, show share modal
@@ -341,6 +370,7 @@ export default function App() {
 
   function handleModeSelect(mode: GameMode, alreadyPlayed: boolean, result: DailyResult | null) {
     setGameMode(mode)
+    gameModeRef.current = mode
 
     if (alreadyPlayed && result) {
       // Already played daily — show share modal immediately
@@ -363,6 +393,12 @@ export default function App() {
     if (mode === GAME_MODE.DAILY) {
       engine.setRng(mulberry32(getDailySeed()))
       engine.reset() // re-run reset so food uses seeded PRNG from start
+    } else if (mode === GAME_MODE.CARTOGRAPHER) {
+      // Reset cartographer tracking refs
+      cartographerTimerRef.current = 180000
+      visitedCellsRef.current = new Set()
+      setCoveragePct('0.0')
+      setCountdown('3:00')
     }
     engineRef.current = engine
 
@@ -556,6 +592,44 @@ export default function App() {
         >
           Daily: {score}
         </div>
+      )}
+
+      {/* HUD — cartographer mode shows coverage % and countdown */}
+      {screen === SCREEN.PLAYING && gameMode === GAME_MODE.CARTOGRAPHER && (
+        <>
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              color: '#26C6DA',
+              fontFamily: 'monospace',
+              fontSize: 18,
+              fontWeight: 'bold',
+              textShadow: '1px 1px 2px #000',
+              zIndex: 10,
+              pointerEvents: 'none',
+            }}
+          >
+            MAP: {coveragePct}%
+          </div>
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              right: 8,
+              color: '#26C6DA',
+              fontFamily: 'monospace',
+              fontSize: 18,
+              fontWeight: 'bold',
+              textShadow: '1px 1px 2px #000',
+              zIndex: 10,
+              pointerEvents: 'none',
+            }}
+          >
+            {countdown}
+          </div>
+        </>
       )}
 
       {/* Canvas */}
