@@ -264,6 +264,7 @@ export default function App() {
   const [shareData, setShareData] = useState<{ score: number; emojiGrid: string[] } | null>(null)
   const [coveragePct, setCoveragePct] = useState<string>('0.0')
   const [countdown, setCountdown] = useState<string>('3:00')
+  const [finalCoverage, setFinalCoverage] = useState<string>('0.0')
 
   // ---------------------------------------------------------------------------
   // Responsive resize — debounced 150ms
@@ -384,6 +385,7 @@ export default function App() {
       setScreen(SCREEN.GAME_OVER)
     } else if (mode === GAME_MODE.CARTOGRAPHER) {
       setFinalScore(visitedCellsRef.current.size)
+      setFinalCoverage((visitedCellsRef.current.size / (engine.cols * engine.rows) * 100).toFixed(1))
       setScreen(SCREEN.GAME_OVER)
     } else {
       // Daily challenge — build emoji grid, save result, show share modal
@@ -528,10 +530,35 @@ export default function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // ---------------------------------------------------------------------------
+  // Cartographer mode restart
+  // ---------------------------------------------------------------------------
+
+  const handleCartographerRestart = useCallback(() => {
+    const canvas = canvasRef.current
+    const engine = engineRef.current
+    if (!canvas || !engine) return
+
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    engine.reset()
+    cartographerTimerRef.current = 180000
+    visitedCellsRef.current = new Set()
+    offscreenCanvasRef.current = new OffscreenCanvas(canvas.width, canvas.height)
+    offscreenCtxRef.current = offscreenCanvasRef.current.getContext('2d')
+    setCoveragePct('0.0')
+    setCountdown('3:00')
+    setScreen(SCREEN.PLAYING)
+    startGameLoop(engine, ctx)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Any key restarts from game-over screen (classic only)
   useEffect(() => {
     if (screen !== SCREEN.GAME_OVER) return
     function handleRestartKey() {
+      if (gameModeRef.current === GAME_MODE.CARTOGRAPHER) return
       handleRestart()
     }
     window.addEventListener('keydown', handleRestartKey)
@@ -678,7 +705,7 @@ export default function App() {
         style={{ display: 'block' }}
       />
 
-      {/* Classic Game Over overlay */}
+      {/* Game Over overlay */}
       {screen === SCREEN.GAME_OVER && (
         <div
           role="dialog"
@@ -696,32 +723,92 @@ export default function App() {
             fontFamily: 'monospace',
           }}
         >
-          <h2 style={{ margin: '0 0 12px', fontSize: 36, letterSpacing: 2 }}>
-            GAME OVER
-          </h2>
-          <p style={{ margin: '4px 0', fontSize: 20 }}>Score: {finalScore}</p>
-          <p style={{ margin: '4px 0 20px', fontSize: 16, opacity: 0.8 }}>
-            Best: {personalBest}
-          </p>
-          <button
-            onClick={handleRestart}
-            style={{
-              padding: '10px 28px',
-              fontSize: 18,
-              fontFamily: 'monospace',
-              background: '#fff',
-              color: '#000',
-              border: 'none',
-              borderRadius: 6,
-              cursor: 'pointer',
-              marginBottom: 12,
-            }}
-          >
-            RESTART
-          </button>
-          <p style={{ fontSize: 13, opacity: 0.6, margin: 0 }}>
-            PRESS ANY KEY / TAP TO RESTART
-          </p>
+          {gameMode !== GAME_MODE.CARTOGRAPHER && (
+            <>
+              <h2 style={{ margin: '0 0 12px', fontSize: 36, letterSpacing: 2 }}>
+                GAME OVER
+              </h2>
+              <p style={{ margin: '4px 0', fontSize: 20 }}>Score: {finalScore}</p>
+              <p style={{ margin: '4px 0 20px', fontSize: 16, opacity: 0.8 }}>
+                Best: {personalBest}
+              </p>
+              <button
+                onClick={handleRestart}
+                style={{
+                  padding: '10px 28px',
+                  fontSize: 18,
+                  fontFamily: 'monospace',
+                  background: '#fff',
+                  color: '#000',
+                  border: 'none',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  marginBottom: 12,
+                }}
+              >
+                RESTART
+              </button>
+              <p style={{ fontSize: 13, opacity: 0.6, margin: 0 }}>
+                PRESS ANY KEY / TAP TO RESTART
+              </p>
+            </>
+          )}
+          {gameMode === GAME_MODE.CARTOGRAPHER && (
+            <>
+              <h2 style={{ margin: '0 0 12px', fontSize: 36, letterSpacing: 2, color: '#26C6DA' }}>
+                MAP COMPLETE
+              </h2>
+              <p style={{ margin: '4px 0 20px', fontSize: 20, color: '#fff' }}>
+                {finalCoverage}% explored
+              </p>
+              <button
+                onClick={() => {
+                  if (!offscreenCanvasRef.current) {
+                    console.warn('Download Artwork: offscreenCanvas is null')
+                    return
+                  }
+                  offscreenCanvasRef.current.convertToBlob({ type: 'image/png' }).then((blob) => {
+                    const url = URL.createObjectURL(blob)
+                    const anchor = document.createElement('a')
+                    anchor.href = url
+                    anchor.download = `retro-snake-map-${new Date().toISOString().slice(0, 10)}.png`
+                    anchor.click()
+                    URL.revokeObjectURL(url)
+                  })
+                }}
+                disabled={offscreenCanvasRef.current === null}
+                style={{
+                  padding: '10px 28px',
+                  fontSize: 18,
+                  fontFamily: 'monospace',
+                  background: '#26C6DA',
+                  color: '#0D3B5E',
+                  border: 'none',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  marginBottom: 8,
+                }}
+              >
+                Download Artwork
+              </button>
+              <button
+                onClick={handleCartographerRestart}
+                style={{
+                  padding: '10px 28px',
+                  fontSize: 18,
+                  fontFamily: 'monospace',
+                  background: '#fff',
+                  color: '#000',
+                  border: 'none',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  marginBottom: 8,
+                }}
+              >
+                Play Again
+              </button>
+            </>
+          )}
         </div>
       )}
 
