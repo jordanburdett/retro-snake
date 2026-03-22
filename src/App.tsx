@@ -9,6 +9,29 @@ import {
   ROWS_MOBILE,
   BIOME_COLORS,
 } from './game/constants'
+import { mulberry32 } from './game/prng'
+import {
+  getDailyKey,
+  getDailySeed,
+  saveDailyResult,
+  buildEmojiGrid,
+} from './game/daily'
+import type { DailyResult } from './game/daily'
+import ModeSelector from './components/ModeSelector'
+import type { GameMode } from './components/ModeSelector'
+import { GAME_MODE } from './components/ModeSelector'
+import ShareModal from './components/ShareModal'
+
+// ---------------------------------------------------------------------------
+// Screen type — no enum keyword
+// ---------------------------------------------------------------------------
+const SCREEN = {
+  MODE_SELECT: 'mode-select',
+  PLAYING: 'playing',
+  GAME_OVER: 'game-over',
+  SHARE: 'share',
+} as const
+type Screen = typeof SCREEN[keyof typeof SCREEN]
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -157,27 +180,21 @@ export default function App() {
   const rafRef = useRef<number>(0)
   const prevTimeRef = useRef<number>(0)
   const cellSizeRef = useRef<number>(20)
+  const gameModeRef = useRef<GameMode>(GAME_MODE.CLASSIC)
 
+  const [screen, setScreen] = useState<Screen>(SCREEN.MODE_SELECT)
   const [score, setScore] = useState(0)
   const [personalBest, setPersonalBestState] = useState(getPersonalBest)
-  const [isOver, setIsOver] = useState(false)
   const [finalScore, setFinalScore] = useState(0)
+  const [shareData, setShareData] = useState<{ score: number; emojiGrid: string[] } | null>(null)
 
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+  // ---------------------------------------------------------------------------
+  // Game loop factory — extracted so we can restart without remounting
+  // ---------------------------------------------------------------------------
 
-    // Initial setup
-    const { cols, rows } = getGridDims()
-    const cellSize = getCellSize(cols, rows)
-    cellSizeRef.current = cellSize
-    canvas.width = cols * cellSize
-    canvas.height = rows * cellSize
-
-    const engine = new SnakeEngine(cols, rows)
-    engineRef.current = engine
-
-    const ctx = canvas.getContext('2d')!
+  function startGameLoop(engine: SnakeEngine, ctx: CanvasRenderingContext2D) {
+    cancelAnimationFrame(rafRef.current)
+    prevTimeRef.current = 0
 
     function loop(now: number) {
       const dt = prevTimeRef.current === 0 ? 16 : now - prevTimeRef.current
@@ -189,21 +206,87 @@ export default function App() {
       setScore(engine.score)
 
       if (engine.isOver) {
-        // Save personal best
-        setPersonalBest(engine.score)
-        setPersonalBestState(getPersonalBest())
-        setFinalScore(engine.score)
-        setIsOver(true)
-        return // stop loop
+        handleGameOver(engine)
+        return
       }
 
       rafRef.current = requestAnimationFrame(loop)
     }
 
     rafRef.current = requestAnimationFrame(loop)
+  }
 
-    // Keyboard input
+  function handleGameOver(engine: SnakeEngine) {
+    const mode = gameModeRef.current
+
+    if (mode === GAME_MODE.CLASSIC) {
+      setPersonalBest(engine.score)
+      setPersonalBestState(getPersonalBest())
+      setFinalScore(engine.score)
+      setScreen(SCREEN.GAME_OVER)
+    } else {
+      // Daily challenge — build emoji grid, save result, show share modal
+      const emojiGrid = buildEmojiGrid(engine.eatBiomes)
+      const result: DailyResult = {
+        played: true,
+        score: engine.score,
+        emojiGrid,
+      }
+      saveDailyResult(getDailyKey(), result)
+      setShareData({ score: engine.score, emojiGrid })
+      setScreen(SCREEN.SHARE)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mode selector callback
+  // ---------------------------------------------------------------------------
+
+  function handleModeSelect(mode: GameMode, alreadyPlayed: boolean, result: DailyResult | null) {
+    gameModeRef.current = mode
+
+    if (alreadyPlayed && result) {
+      // Already played daily — show share modal immediately
+      setShareData({ score: result.score, emojiGrid: result.emojiGrid })
+      setScreen(SCREEN.SHARE)
+      return
+    }
+
+    // Start the game
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const { cols, rows } = getGridDims()
+    const cellSize = getCellSize(cols, rows)
+    cellSizeRef.current = cellSize
+    canvas.width = cols * cellSize
+    canvas.height = rows * cellSize
+
+    const engine = new SnakeEngine(cols, rows)
+    if (mode === GAME_MODE.DAILY) {
+      engine.setRng(mulberry32(getDailySeed()))
+      engine.reset() // re-run reset so food uses seeded PRNG from start
+    }
+    engineRef.current = engine
+
+    setScore(0)
+    setScreen(SCREEN.PLAYING)
+
+    const ctx = canvas.getContext('2d')!
+    startGameLoop(engine, ctx)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input setup — runs once, reads from refs to avoid stale closures
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
     function handleKey(e: KeyboardEvent) {
+      const engine = engineRef.current
+      if (!engine) return
       const map: Record<string, Direction> = {
         ArrowUp: DIRECTION.UP, w: DIRECTION.UP, W: DIRECTION.UP,
         ArrowDown: DIRECTION.DOWN, s: DIRECTION.DOWN, S: DIRECTION.DOWN,
@@ -218,7 +301,6 @@ export default function App() {
     }
     window.addEventListener('keydown', handleKey)
 
-    // Swipe input
     let touchStartX = 0
     let touchStartY = 0
     function handleTouchStart(e: TouchEvent) {
@@ -226,6 +308,8 @@ export default function App() {
       touchStartY = e.touches[0].clientY
     }
     function handleTouchEnd(e: TouchEvent) {
+      const engine = engineRef.current
+      if (!engine) return
       const dx = e.changedTouches[0].clientX - touchStartX
       const dy = e.changedTouches[0].clientY - touchStartY
       if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return
@@ -246,58 +330,54 @@ export default function App() {
     }
   }, [])
 
+  // ---------------------------------------------------------------------------
+  // Classic mode restart
+  // ---------------------------------------------------------------------------
+
   function handleRestart() {
     const canvas = canvasRef.current
     const engine = engineRef.current
     if (!canvas || !engine) return
 
-    // Re-init canvas size
     const { cols, rows } = getGridDims()
     const cellSize = getCellSize(cols, rows)
     cellSizeRef.current = cellSize
     canvas.width = cols * cellSize
     canvas.height = rows * cellSize
     engine.updateDimensions(cols, rows)
+    // Classic: reset RNG to Math.random
+    engine.setRng(Math.random)
     engine.reset()
 
-    setIsOver(false)
+    setScreen(SCREEN.PLAYING)
     setScore(0)
-    prevTimeRef.current = 0
 
     const ctx = canvas.getContext('2d')!
-    function loop(now: number) {
-      const dt = prevTimeRef.current === 0 ? 16 : now - prevTimeRef.current
-      prevTimeRef.current = now
-
-      engine!.tick(now, dt, cellSizeRef.current)
-      drawFrame(ctx, engine!, cellSizeRef.current)
-
-      setScore(engine!.score)
-
-      if (engine!.isOver) {
-        setPersonalBest(engine!.score)
-        setPersonalBestState(getPersonalBest())
-        setFinalScore(engine!.score)
-        setIsOver(true)
-        return
-      }
-
-      rafRef.current = requestAnimationFrame(loop)
-    }
-
-    cancelAnimationFrame(rafRef.current)
-    rafRef.current = requestAnimationFrame(loop)
+    startGameLoop(engine, ctx)
   }
 
-  // Any key / tap restarts when game over
+  // Any key restarts from game-over screen (classic only)
   useEffect(() => {
-    if (!isOver) return
+    if (screen !== SCREEN.GAME_OVER) return
     function handleRestartKey() {
       handleRestart()
     }
     window.addEventListener('keydown', handleRestartKey)
     return () => window.removeEventListener('keydown', handleRestartKey)
   })
+
+  // ---------------------------------------------------------------------------
+  // Share modal close — go back to mode selector
+  // ---------------------------------------------------------------------------
+
+  function handleShareClose() {
+    setShareData(null)
+    setScreen(SCREEN.MODE_SELECT)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
 
   return (
     <div
@@ -307,39 +387,68 @@ export default function App() {
         lineHeight: 0,
       }}
     >
-      {/* HUD */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 8,
-          left: 8,
-          color: '#fff',
-          fontFamily: 'monospace',
-          fontSize: 18,
-          fontWeight: 'bold',
-          textShadow: '1px 1px 2px #000',
-          zIndex: 10,
-          pointerEvents: 'none',
-        }}
-      >
-        {score}
-      </div>
-      <div
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 8,
-          color: '#fff',
-          fontFamily: 'monospace',
-          fontSize: 18,
-          fontWeight: 'bold',
-          textShadow: '1px 1px 2px #000',
-          zIndex: 10,
-          pointerEvents: 'none',
-        }}
-      >
-        Best: {personalBest}
-      </div>
+      {/* Mode selector — fullscreen overlay */}
+      {screen === SCREEN.MODE_SELECT && (
+        <ModeSelector onSelect={handleModeSelect} />
+      )}
+
+      {/* HUD — only while playing classic mode */}
+      {screen === SCREEN.PLAYING && gameModeRef.current === GAME_MODE.CLASSIC && (
+        <>
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              color: '#fff',
+              fontFamily: 'monospace',
+              fontSize: 18,
+              fontWeight: 'bold',
+              textShadow: '1px 1px 2px #000',
+              zIndex: 10,
+              pointerEvents: 'none',
+            }}
+          >
+            {score}
+          </div>
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              right: 8,
+              color: '#fff',
+              fontFamily: 'monospace',
+              fontSize: 18,
+              fontWeight: 'bold',
+              textShadow: '1px 1px 2px #000',
+              zIndex: 10,
+              pointerEvents: 'none',
+            }}
+          >
+            Best: {personalBest}
+          </div>
+        </>
+      )}
+
+      {/* HUD — daily mode shows score only */}
+      {screen === SCREEN.PLAYING && gameModeRef.current === GAME_MODE.DAILY && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 8,
+            left: 8,
+            color: '#FFD600',
+            fontFamily: 'monospace',
+            fontSize: 18,
+            fontWeight: 'bold',
+            textShadow: '1px 1px 2px #000',
+            zIndex: 10,
+            pointerEvents: 'none',
+          }}
+        >
+          Daily: {score}
+        </div>
+      )}
 
       {/* Canvas */}
       <canvas
@@ -349,8 +458,8 @@ export default function App() {
         style={{ display: 'block' }}
       />
 
-      {/* Game Over overlay */}
-      {isOver && (
+      {/* Classic Game Over overlay */}
+      {screen === SCREEN.GAME_OVER && (
         <div
           role="dialog"
           aria-label="Game Over"
@@ -394,6 +503,15 @@ export default function App() {
             PRESS ANY KEY / TAP TO RESTART
           </p>
         </div>
+      )}
+
+      {/* Daily Challenge share modal */}
+      {screen === SCREEN.SHARE && shareData && (
+        <ShareModal
+          score={shareData.score}
+          emojiGrid={shareData.emojiGrid}
+          onClose={handleShareClose}
+        />
       )}
     </div>
   )
