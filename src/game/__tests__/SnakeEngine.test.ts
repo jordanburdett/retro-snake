@@ -272,10 +272,10 @@ describe('SnakeEngine.tick movement', () => {
   /** Advance the engine by exactly one tick interval to guarantee a step. */
   function forceTick(eng: SnakeEngine, cellSize = 20): void {
     const interval = getTickInterval(eng.foodEaten)
-    // Use 0 as last tick baseline — first call will set lastTick = 0+0 = 0,
-    // then we pass now = interval + 1 so (now - 0 >= interval) fires.
-    eng['lastTick'] = 0
-    eng.tick(interval + 1, 16, cellSize)
+    // Set lastTick = 1 (non-zero) so the engine skips the "initialize lastTick" branch.
+    // Then pass now = 1 + interval so (now - lastTick = interval) >= interval fires.
+    eng['lastTick'] = 1
+    eng.tick(1 + interval, 16, cellSize)
   }
 
   beforeEach(() => {
@@ -327,27 +327,25 @@ describe('SnakeEngine.tick movement', () => {
   })
 
   it('transitions biome to JUNGLE after JUNGLE_THRESHOLD food', () => {
-    // Eat food 15 times by repeatedly moving head onto food
-    for (let i = 0; i < JUNGLE_THRESHOLD; i++) {
-      engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
-      forceTick(engine)
-    }
+    // Set foodEaten to threshold - 1, eat one more food, confirm biome updates
+    engine.foodEaten = JUNGLE_THRESHOLD - 1
+    engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
+    forceTick(engine)
     expect(engine.biome).toBe(BIOME_ID.JUNGLE)
   })
 
   it('transitions biome to OCEAN after OCEAN_THRESHOLD food', () => {
-    for (let i = 0; i < OCEAN_THRESHOLD; i++) {
-      engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
-      forceTick(engine)
-    }
+    engine.foodEaten = OCEAN_THRESHOLD - 1
+    engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
+    forceTick(engine)
     expect(engine.biome).toBe(BIOME_ID.OCEAN)
   })
 
   it('does not tick if not enough time has elapsed', () => {
     const headBefore = { ...engine.snake[0] }
-    // tick with too little elapsed time
-    engine['lastTick'] = 0
-    engine.tick(1, 1, 20) // only 1ms elapsed, interval is 180ms
+    // tick with too little elapsed time — set lastTick = 1, now = 2 (only 1ms elapsed, interval is 180ms)
+    engine['lastTick'] = 1
+    engine.tick(2, 1, 20)
     expect(engine.snake[0]).toEqual(headBefore)
   })
 })
@@ -365,8 +363,8 @@ describe('SnakeEngine wall collision', () => {
     ]
     engine.direction = DIRECTION.RIGHT
     engine.nextDirection = DIRECTION.RIGHT
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     expect(engine.isOver).toBe(true)
     expect(engine.isRunning).toBe(false)
   })
@@ -379,8 +377,8 @@ describe('SnakeEngine wall collision', () => {
     ]
     engine.direction = DIRECTION.UP
     engine.nextDirection = DIRECTION.UP
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     expect(engine.isOver).toBe(true)
   })
 
@@ -392,8 +390,8 @@ describe('SnakeEngine wall collision', () => {
     ]
     engine.direction = DIRECTION.LEFT
     engine.nextDirection = DIRECTION.LEFT
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     expect(engine.isOver).toBe(true)
   })
 
@@ -405,8 +403,8 @@ describe('SnakeEngine wall collision', () => {
     ]
     engine.direction = DIRECTION.DOWN
     engine.nextDirection = DIRECTION.DOWN
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     expect(engine.isOver).toBe(true)
   })
 })
@@ -427,8 +425,8 @@ describe('SnakeEngine self-collision', () => {
     ]
     engine.direction = DIRECTION.RIGHT
     engine.nextDirection = DIRECTION.RIGHT
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     expect(engine.isOver).toBe(true)
   })
 })
@@ -501,8 +499,8 @@ describe('SnakeEngine.setRng', () => {
     engine.setRng(deterministicRng)
     // Eat food to trigger a spawnFood call
     engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     // Food should be placed somewhere valid
     expect(engine.food.x).toBeGreaterThanOrEqual(0)
     expect(engine.food.x).toBeLessThan(COLS_DESKTOP)
@@ -516,16 +514,16 @@ describe('SnakeEngine particles on food eaten', () => {
   it('spawns 8 particles when food is eaten', () => {
     const engine = new SnakeEngine(COLS_DESKTOP, ROWS_DESKTOP, mulberry32(1))
     engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     expect(engine.particles).toHaveLength(8)
   })
 
   it('particles start with alpha=1 and elapsed=0', () => {
     const engine = new SnakeEngine(COLS_DESKTOP, ROWS_DESKTOP, mulberry32(1))
     engine.food = { x: engine.snake[0].x + 1, y: engine.snake[0].y }
-    engine['lastTick'] = 0
-    engine.tick(BASE_INTERVAL + 1, 16, 20)
+    engine['lastTick'] = 1
+    engine.tick(1 + BASE_INTERVAL, 16, 20)
     for (const p of engine.particles) {
       expect(p.alpha).toBe(1)
       expect(p.elapsed).toBe(0)
